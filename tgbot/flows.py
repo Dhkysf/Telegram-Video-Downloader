@@ -59,6 +59,7 @@ async def process_download(
     state: BotState,
     status: Optional[Message] = None,
     audio: bool = False,
+    delete_after_success: Optional[Message] = None,
 ) -> None:
     """Download one video for a user and send it back (always cleans up).
 
@@ -67,6 +68,7 @@ async def process_download(
         runner: Blocking ``(job_id, cancel_event) -> DownloadResult``.
         status: Existing status message to reuse, or None to create one.
         audio: The user asked for audio only (changes the status text).
+        delete_after_success: Optional preview message to delete after upload succeeds.
     """
     job_id = new_job_id(platform)
     started = time.monotonic()
@@ -127,6 +129,7 @@ async def process_download(
             caption = template.format(platform=site, size=size_mb)
             await send_video_file(context, message, path, caption, audio_only=result.audio_only)
             await safe_delete(status)
+            await safe_delete(delete_after_success)
         else:
             await safe_edit(status, ERROR_MESSAGES.get(outcome, ERROR_MESSAGES[ErrorCode.UNKNOWN]))
     except Forbidden:
@@ -236,6 +239,7 @@ async def check_link(
     platform: str,
     state: BotState,
     force_browser: bool = False,
+    replace_preview: Optional[Message] = None,
 ) -> None:
     """Probe a link, then ask for confirmation (or download directly)."""
     site = await site_name(platform, url)
@@ -303,10 +307,8 @@ async def check_link(
             return
         pending = PendingChoice(user_id, message, url, platform, site, probe, time.monotonic())
         await send_preview(pending, state)
-        try:
-            await safe_delete(status)
-        except TelegramError:
-            logger.debug("Could not delete status message after preview")
+        await safe_delete(status)
+        await safe_delete(replace_preview)
         status = None
     except Forbidden:
         logger.info("User %s blocked the bot; stopping link check", user_id)

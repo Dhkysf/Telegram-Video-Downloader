@@ -25,7 +25,7 @@ from tgbot.state import (
     is_allowed,
     try_start_job,
 )
-from tgbot.telegram_io import safe_reply, tg_call
+from tgbot.telegram_io import safe_delete, safe_reply, tg_call
 from tgbot.texts import (
     ACTIVE_JOB_TEXT,
     BROWSER_NOTE,
@@ -196,7 +196,8 @@ async def handle_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if action == "cx":
         state.pending.pop(token, None)
         await _answer(query, "Dibatalkan")
-        await finish_preview(pending, CANCELLED_NOTE)
+        if pending.preview is not None and not await safe_delete(pending.preview):
+            await finish_preview(pending, CANCELLED_NOTE)
         return
     if action not in ("dl", "au", "br"):
         await _answer(query, "")
@@ -241,13 +242,14 @@ async def handle_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             runner = make_runner(pending.platform, pending.url, candidate, pending.probe, audio=audio)
             await process_download(
                 context, pending.message, user.id, pending.platform, pending.site, runner, state,
-                audio=audio_text,
+                audio=audio_text, delete_after_success=pending.preview,
             )
         else:
             if not await finish_preview(pending, BROWSER_NOTE):
                 return
             await check_link(
-                context, pending.message, user.id, pending.url, pending.platform, state, force_browser=True
+                context, pending.message, user.id, pending.url, pending.platform, state,
+                force_browser=True, replace_preview=pending.preview,
             )
     finally:
         state.active_users.discard(user.id)

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Awaitable, Callable, Optional, TypeVar
 
 from telegram import Message, ReplyParameters
-from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TimedOut
+from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TelegramError, TimedOut
 from telegram.ext import ContextTypes
 
 from downloaders import backoff_delay
@@ -91,16 +91,20 @@ async def safe_edit(status: Optional[Message], text: str) -> None:
         logger.debug("Ignoring BadRequest on edit: %s", exc)
 
 
-async def safe_delete(status: Optional[Message]) -> None:
-    """Delete the status message; BadRequest and Forbidden are ignored."""
-    if status is None:
-        return
+async def safe_delete(message: Optional[Message]) -> bool:
+    """Delete a message; BadRequest, Forbidden, and TelegramError are ignored."""
+    if message is None:
+        return False
     try:
-        await tg_call(status.delete, "delete status")
+        await tg_call(message.delete, "delete message")
+        return True
     except Forbidden:
-        logger.info("Chat %s blocked the bot; status delete skipped", getattr(status, "chat_id", "?"))
+        logger.info("Chat %s blocked the bot; message delete skipped", getattr(message, "chat_id", "?"))
     except BadRequest as exc:
         logger.debug("Ignoring BadRequest on delete: %s", exc)
+    except TelegramError as exc:
+        logger.warning("Ignoring %s on delete: %s", type(exc).__name__, exc)
+    return False
 
 
 async def send_video_file(
