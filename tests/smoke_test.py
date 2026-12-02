@@ -19,7 +19,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from telegram import Chat, Message, MessageEntity, Update, User
 from telegram.constants import ParseMode
-from telegram.error import Forbidden, NetworkError
+from telegram.error import BadRequest, Forbidden, NetworkError
 
 from downloaders import DownloadResult, ErrorCode, MediaCandidate, ProbeResult, TEMP_DIR
 from downloaders.ytdlp import build_audio_format_selector
@@ -286,15 +286,19 @@ class SmokeTests(unittest.IsolatedAsyncioTestCase):
             msg = make_message("https://youtube.com/watch?v=abc", user_id=100)
             await tgbot.handlers.handle_text(Update(1, message=msg), ctx)
             self.assertEqual(len(state.pending), 1)
+            preview_msg = self.sent[-1]
             token = next(iter(state.pending))
-            callbacks = extract_callbacks(self.sent[-1].reply_markup)
+            callbacks = extract_callbacks(preview_msg.reply_markup)
             self.assertIn(f"dl:{token}:0", callbacks)
             self.assertIn(f"cx:{token}", callbacks)
 
             query = FakeQuery(f"dl:{token}:0")
             choice_update = SimpleNamespace(callback_query=query, effective_user=User(100, "u", False))
             await tgbot.handlers.handle_choice(choice_update, ctx)
+            status_msg = self.sent[-1]
 
+        self.assertTrue(preview_msg.deleted)
+        self.assertTrue(status_msg.deleted)
         self.assertEqual(len(fake_bot.videos), 1)
         self.assertEqual(fake_bot.videos[0]["bytes"], b"MP4DATA")
         self.assertEqual(state.jobs_ok, 1)
@@ -335,19 +339,23 @@ class SmokeTests(unittest.IsolatedAsyncioTestCase):
         ):
             msg = make_message("https://example.com/watch", user_id=100)
             await tgbot.handlers.handle_text(Update(1, message=msg), ctx)
+            old_preview = self.sent[-1]
             token1 = next(iter(state.pending))
-            self.assertIn(f"br:{token1}", extract_callbacks(self.sent[-1].reply_markup))
+            self.assertIn(f"br:{token1}", extract_callbacks(old_preview.reply_markup))
 
             q_br = FakeQuery(f"br:{token1}")
             await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=q_br, effective_user=User(100, "u", False)), ctx)
+            self.assertTrue(old_preview.deleted)
             self.assertEqual(len(state.pending), 1)
+            new_preview = self.sent[-1]
             token2 = next(iter(state.pending))
-            self.assertEqual(self.sent[-1].photo, b"PNGDATA")
-            self.assertIn(f"dl:{token2}:1", extract_callbacks(self.sent[-1].reply_markup))
+            self.assertEqual(new_preview.photo, b"PNGDATA")
+            self.assertIn(f"dl:{token2}:1", extract_callbacks(new_preview.reply_markup))
 
             q_dl = FakeQuery(f"dl:{token2}:1")
             await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=q_dl, effective_user=User(100, "u", False)), ctx)
 
+        self.assertTrue(new_preview.deleted)
         self.assertEqual(len(fake_bot.videos), 1)
         self.assertEqual(fake_bot.videos[0]["bytes"], b"BROWSERMP4")
         self.assertEqual(state.jobs_ok, 1)
@@ -368,10 +376,12 @@ class SmokeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(token, state.pending)
 
             q_cancel = FakeQuery(f"cx:{token}")
+            preview_msg = self.sent[-1]
             await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=q_cancel, effective_user=User(100, "owner", False)), ctx)
             self.assertEqual(q_cancel.answers, [("Dibatalkan", False)])
             self.assertNotIn(token, state.pending)
-            self.assertIn(tgbot.texts.CANCELLED_NOTE, self.sent[-1].text)
+            self.assertTrue(preview_msg.deleted)
+            self.assertEqual(preview_msg.edits, [])
 
             state.last_request.clear()
             await tgbot.handlers.handle_text(Update(2, message=make_message("https://youtube.com/watch?v=2")), ctx)
@@ -478,13 +488,15 @@ class SmokeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(tgbot.workers, "download_audio", fake_dl_audio),
         ):
             await tgbot.handlers.handle_text(Update(1, message=make_message("https://youtube.com/watch?v=aud", user_id=100)), ctx)
+            preview_msg = self.sent[-1]
             token = next(iter(state.pending))
-            callbacks = extract_callbacks(self.sent[-1].reply_markup)
+            callbacks = extract_callbacks(preview_msg.reply_markup)
             self.assertIn(f"au:{token}:0", callbacks)
 
             q_au = FakeQuery(f"au:{token}:0")
             await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=q_au, effective_user=User(100, "u", False)), ctx)
 
+        self.assertTrue(preview_msg.deleted)
         self.assertEqual(len(fake_bot.audios), 1)
         self.assertEqual(fake_bot.audios[0]["bytes"], b"M4ADATA")
         self.assertEqual(fake_bot.videos, [])
@@ -1379,6 +1391,121 @@ class SmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("⚠️", tgbot.handlers.build_health_text(state, low_info))
         ok_info = {**low_info, "disk_free_bytes": MIN_FREE_DISK_BYTES}
         self.assertNotIn("⚠️", tgbot.handlers.build_health_text(state, ok_info))
+
+    async def test_preview_deletion_failures_and_browser_ordering(self) -> None:
+        state = make_state(user_cooldown_seconds=0.0)
+        fake_bot = FakeBot()
+        ctx = make_context(state, fake_bot)
+        probe = ProbeResult(
+            ErrorCode.OK,
+            candidates=[MediaCandidate(url="https://youtube.com/watch?v=fail", title="Too Big", duration=10)],
+        )
+
+        # 1. Download failure (TOO_LARGE) -> preview NOT deleted, error shown in status.
+        with (
+            patch.object(tgbot.flows, "probe_ytdlp", return_value=probe),
+            patch.dict(tgbot.workers.DOWNLOADERS, {"youtube": lambda *_a: DownloadResult(None, ErrorCode.TOO_LARGE)}),
+        ):
+            await tgbot.handlers.handle_text(Update(1, message=make_message("https://youtube.com/watch?v=fail")), ctx)
+            preview_fail = self.sent[-1]
+            tok = next(iter(state.pending))
+            await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=FakeQuery(f"dl:{tok}:0"), effective_user=User(100, "u", False)), ctx)
+        self.assertFalse(preview_fail.deleted)
+        self.assertEqual(self.sent[-1].text, tgbot.texts.ERROR_MESSAGES[ErrorCode.TOO_LARGE])
+        self.assertEqual(state.jobs_failed, 1)
+
+        # 2. Cancel with delete raising BadRequest -> falls back to finish_preview(CANCELLED_NOTE).
+        with patch.object(tgbot.flows, "probe_ytdlp", return_value=probe):
+            await tgbot.handlers.handle_text(Update(2, message=make_message("https://youtube.com/watch?v=cxbad")), ctx)
+            preview_cx = self.sent[-1]
+            tok_cx = next(iter(state.pending))
+
+            async def bad_delete() -> None:
+                raise BadRequest("Message can't be deleted")
+
+            preview_cx.delete = bad_delete  # type: ignore[method-assign]
+            await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=FakeQuery(f"cx:{tok_cx}"), effective_user=User(100, "u", False)), ctx)
+        self.assertFalse(preview_cx.deleted)
+        self.assertIn(tgbot.texts.CANCELLED_NOTE, preview_cx.text)
+        self.assertIsNone(preview_cx.reply_markup)
+
+        # 3. Browser choice: old preview deleted ONLY AFTER new browser preview exists; failure keeps old preview.
+        yt_gen = ProbeResult(
+            ErrorCode.OK,
+            candidates=[MediaCandidate(url="https://example.com/v1", title="Gen", duration=10)],
+            can_try_browser=True,
+        )
+        br_ok = ProbeResult(
+            ErrorCode.OK,
+            candidates=[MediaCandidate(url="https://cdn.example.com/v1.mp4", duration=20, height=720, stream_kind="MP4", via_browser=True)],
+            via_browser=True,
+            screenshot=b"PNG",
+        )
+        events: list[str] = []
+        orig_send_preview = tgbot.flows.send_preview
+
+        async def tracking_send_preview(pending_arg: tgbot.state.PendingChoice, st: tgbot.state.BotState) -> None:
+            await orig_send_preview(pending_arg, st)
+            events.append("new_preview_sent")
+
+        with (
+            patch.object(tgbot.flows, "probe_ytdlp", return_value=yt_gen),
+            patch.object(tgbot.flows, "probe_with_browser", return_value=br_ok),
+            patch.object(tgbot.flows, "send_preview", tracking_send_preview),
+            patch.object(tgbot.preview, "browser_available", return_value=True),
+            patch.object(tgbot.handlers, "browser_available", return_value=True),
+        ):
+            await tgbot.handlers.handle_text(Update(3, message=make_message("https://example.com/v1")), ctx)
+            old_br_preview = self.sent[-1]
+            tok_br = next(iter(state.pending))
+            orig_del = old_br_preview.delete
+
+            async def tracked_del() -> None:
+                events.append("old_preview_deleted")
+                await orig_del()
+
+            old_br_preview.delete = tracked_del  # type: ignore[method-assign]
+            events.clear()
+            await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=FakeQuery(f"br:{tok_br}"), effective_user=User(100, "u", False)), ctx)
+        self.assertEqual(events, ["new_preview_sent", "old_preview_deleted"])
+        self.assertTrue(old_br_preview.deleted)
+        state.pending.clear()
+
+        with (
+            patch.object(tgbot.flows, "probe_ytdlp", return_value=yt_gen),
+            patch.object(tgbot.flows, "probe_with_browser", return_value=ProbeResult(ErrorCode.NOT_FOUND)),
+            patch.object(tgbot.preview, "browser_available", return_value=True),
+            patch.object(tgbot.handlers, "browser_available", return_value=True),
+        ):
+            await tgbot.handlers.handle_text(Update(4, message=make_message("https://example.com/v2")), ctx)
+            old_br_fail = self.sent[-1]
+            tok_br2 = next(iter(state.pending))
+            await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=FakeQuery(f"br:{tok_br2}"), effective_user=User(100, "u", False)), ctx)
+        self.assertFalse(old_br_fail.deleted)
+        self.assertEqual(self.sent[-1].text, tgbot.texts.ERROR_MESSAGES[ErrorCode.NOT_FOUND])
+
+        # 4. preview.delete raising Forbidden after successful upload -> jobs_ok +1, no exception.
+        def ok_runner(_url: str, job_id: str, _cancel: object) -> DownloadResult:
+            out = TEMP_DIR / f"{job_id}.mp4"
+            out.write_bytes(b"MP4")
+            return DownloadResult(out, ErrorCode.OK)
+
+        with (
+            patch.object(tgbot.flows, "probe_ytdlp", return_value=probe),
+            patch.dict(tgbot.workers.DOWNLOADERS, {"youtube": ok_runner}),
+        ):
+            await tgbot.handlers.handle_text(Update(5, message=make_message("https://youtube.com/watch?v=forb")), ctx)
+            preview_forb = self.sent[-1]
+            tok_forb = next(iter(state.pending))
+
+            async def forb_delete() -> None:
+                raise Forbidden("bot was blocked")
+
+            preview_forb.delete = forb_delete  # type: ignore[method-assign]
+            await tgbot.handlers.handle_choice(SimpleNamespace(callback_query=FakeQuery(f"dl:{tok_forb}:0"), effective_user=User(100, "u", False)), ctx)
+        self.assertEqual(state.jobs_ok, 1)
+        self.assertEqual(state.jobs_failed, 1)
+        self.assertEqual(state.active_users, set())
 
 
 if __name__ == "__main__":
