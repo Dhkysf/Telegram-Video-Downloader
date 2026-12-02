@@ -56,7 +56,13 @@ description: "Probe/confirmation flow and Telegram API rules for bot.py and tgbo
     owner-only (compare `update.effective_user.id`), expire after
     `PENDING_TTL_SECONDS`, and are purged whenever a new preview is stored.
   - `handle_choice` re-applies the active-job check-and-set.
-  - `finish_preview` removes the keyboard and appends a note.
+  - `finish_preview` removes the keyboard and appends a note. On `dl`/`au`,
+    `process_download(..., delete_after_success=pending.preview)` deletes the
+    preview after a successful upload (kept on any failure). On `cx`,
+    `safe_delete(pending.preview)` deletes it right away, falling back to
+    `finish_preview(CANCELLED_NOTE)` if `safe_delete` returns `False`. On `br`,
+    `check_link(..., replace_preview=pending.preview)` deletes the old preview
+    only after the new browser preview is sent (kept if browser probing fails).
   - Always answer the callback query (`_answer`), even on errors.
 - **Commands:** `/start`, `/help`, `/ping`, `/health` (registered in
   `build_application()` and `post_init` via `set_my_commands`).
@@ -88,7 +94,8 @@ description: "Probe/confirmation flow and Telegram API rules for bot.py and tgbo
   `disable_web_page_preview`.
 - **BadRequest on edit/delete** of status or preview messages is ignored with
   a DEBUG log. `Forbidden` (user blocked the bot) is logged at INFO and the
-  flow stops.
+  flow stops. `safe_delete` also swallows `TelegramError` (WARNING) and returns
+  `bool` (`True` on success, `False` otherwise).
 - **Error handler** logs `NetworkError`/`TimedOut` (other than `BadRequest`) as a
   1-line `WARNING`, logs other errors with `exc_info=context.error`, and sends a
   generic apology.

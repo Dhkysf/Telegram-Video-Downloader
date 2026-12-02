@@ -148,10 +148,10 @@ Expected result: The bot starts polling Telegram and writes logs to `bot.log` (a
 1. Send a supported link to the bot in Telegram.
 2. The bot probes the link (without downloading) and replies with a preview (title, duration, quality, estimated size, and thumbnail or page screenshot).
 3. Choose an inline button:
-   - **Ya, unduh** (or **Stream N**): Download and send the video.
-   - **🎵 Audio saja**: Download audio-only (M4A, or MP3 if already MP3).
-   - **🌐 Cari pakai browser**: Re-probe the page using headless Microsoft Edge.
-   - **❌ Batal**: Cancel the request.
+   - **Ya, unduh** (or **Stream N**): Download and send the video (the preview message is deleted once the video is sent).
+   - **🎵 Audio saja**: Download audio-only (M4A, or MP3 if already MP3; the preview message is deleted once the audio is sent).
+   - **🌐 Cari pakai browser**: Re-probe the page using headless Microsoft Edge (replaces the old preview once the new one is sent).
+   - **❌ Batal**: Cancel the request and delete the preview message.
 4. Streams flagged with `⚠️ kemungkinan iklan` are likely advertisements; auto-pick (when `CONFIRM_BEFORE_DOWNLOAD=false`) never selects them.
 5. Confirmation buttons expire after **15 minutes** (`PENDING_TTL_SECONDS = 900`).
 
