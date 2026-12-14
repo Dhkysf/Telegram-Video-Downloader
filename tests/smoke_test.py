@@ -1508,5 +1508,330 @@ class SmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.active_users, set())
 
 
+class TikTokPhotoTests(unittest.TestCase):
+    def _make_item_struct(self, count: int = 3, with_images: bool = True, title: str = "Slide Title") -> dict:
+        if not with_images:
+            return {"id": "12345", "desc": "Normal video"}
+        images = [
+            {
+                "imageURL": {"urlList": [f"https://cdn1.tiktokcdn.com/img{i}.jpg", f"https://cdn2.tiktokcdn.com/img{i}.jpg"]},
+                "imageWidth": 1080,
+                "imageHeight": 1920,
+            }
+            for i in range(1, count + 1)
+        ]
+        return {
+            "id": "12345",
+            "desc": "fallback desc",
+            "imagePost": {
+                "title": title,
+                "images": images,
+                "cover": {"imageURL": {"urlList": ["https://cdn1.tiktokcdn.com/cover.jpg"]}},
+            },
+        }
+
+    def test_normalize_tiktok_url(self) -> None:
+        from downloaders import normalize_tiktok_url
+
+        self.assertEqual(
+            normalize_tiktok_url("https://www.tiktok.com/@user/photo/12345?is_from_webapp=1"),
+            ("https://www.tiktok.com/@user/video/12345", "12345", True),
+        )
+        self.assertEqual(
+            normalize_tiktok_url("https://m.tiktok.com/@user/video/12345?foo=bar"),
+            ("https://m.tiktok.com/@user/video/12345", "12345", False),
+        )
+        non_tt = "https://example.com/@user/photo/12345"
+        self.assertEqual(normalize_tiktok_url(non_tt), (non_tt, None, False))
+        evil_tt = "https://tiktok.com.evil.com/@user/photo/12345"
+        self.assertEqual(normalize_tiktok_url(evil_tt), (evil_tt, None, False))
+        self.assertEqual(tgbot.links.detect_platform(evil_tt), "generic")
+
+        for short in (
+            "https://vm.tiktok.com/abc/",
+            "https://vt.tiktok.com/abc/",
+            "https://www.tiktok.com/t/abc/",
+        ):
+            with patch("downloaders.tiktok._resolve_short_link", return_value="https://www.tiktok.com/@user/photo/12345?s=1"):
+                self.assertEqual(
+                    normalize_tiktok_url(short),
+                    ("https://www.tiktok.com/@user/video/12345", "12345", True),
+                )
+
+    def test_fetch_tiktok_photo_post_primary_and_fallback(self) -> None:
+        import json
+        import requests
+        from downloaders import fetch_tiktok_photo_post, download_tiktok_photos_job
+
+        item = self._make_item_struct(3)
+
+        class FakeIE:
+            def _extract_web_data_and_status(self, video_url: str, post_id: str, fatal: bool = False):
+                return item, 0
+
+        class FakeYDL:
+            def __init__(self, _opts):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def get_info_extractor(self, _name: str):
+                return FakeIE()
+
+        with patch("yt_dlp.YoutubeDL", FakeYDL):
+            post = fetch_tiktok_photo_post("https://www.tiktok.com/@u/photo/12345")
+        self.assertIsNotNone(post)
+        assert post is not None
+        self.assertEqual(post.post_id, "12345")
+        self.assertEqual(post.title, "Slide Title")
+        self.assertEqual(post.cover_url, "https://cdn1.tiktokcdn.com/cover.jpg")
+        self.assertEqual(len(post.image_urls), 3)
+        self.assertEqual(post.image_urls[0][0], "https://cdn1.tiktokcdn.com/img1.jpg")
+        self.assertEqual(post.widths, (1080, 1080, 1080))
+        self.assertEqual(post.heights, (1920, 1920, 1920))
+
+        # Missing private method -> fallback to requests + __UNIVERSAL_DATA_FOR_REHYDRATION__
+        class BrokenIE:
+            pass
+
+        class BrokenYDL(FakeYDL):
+            def get_info_extractor(self, _name: str):
+                return BrokenIE()
+
+        rehydration_payload = {
+            "__DEFAULT_SCOPE__": {
+                "webapp.video-detail": {
+                    "statusCode": 0,
+                    "itemInfo": {"itemStruct": item},
+                }
+            }
+        }
+        good_html = f'<html><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{json.dumps(rehydration_payload)}</script></html>'
+        responses = [
+            SimpleNamespace(status_code=200, url="https://www.tiktok.com/@u/video/12345", text="<html>challenge</html>", close=lambda: None),
+            SimpleNamespace(status_code=200, url="https://www.tiktok.com/@u/video/12345", text=good_html, close=lambda: None),
+        ]
+        with (
+            patch("yt_dlp.YoutubeDL", BrokenYDL),
+            patch("downloaders.tiktok_photos.backoff_delay", return_value=0.0),
+            patch.object(requests.Session, "get", side_effect=responses),
+        ):
+            post2 = fetch_tiktok_photo_post("https://www.tiktok.com/@u/photo/12345")
+        self.assertIsNotNone(post2)
+        assert post2 is not None
+        self.assertEqual(len(post2.image_urls), 3)
+
+        # Normal video (no imagePost) -> None
+        class VideoIE:
+            def _extract_web_data_and_status(self, video_url: str, post_id: str, fatal: bool = False):
+                return self._item, 0
+            _item = self._make_item_struct(with_images=False)
+
+        class VideoYDL(FakeYDL):
+            def get_info_extractor(self, _name: str):
+                return VideoIE()
+
+        with patch("yt_dlp.YoutubeDL", VideoYDL):
+            self.assertIsNone(fetch_tiktok_photo_post("https://www.tiktok.com/@u/video/12345"))
+
+        # Deleted / private -> NOT_FOUND / PRIVATE_OR_LOGIN
+        class DeletedIE:
+            def _extract_web_data_and_status(self, video_url: str, post_id: str, fatal: bool = False):
+                return None, 10204
+
+        class DeletedYDL(FakeYDL):
+            def get_info_extractor(self, _name: str):
+                return DeletedIE()
+
+        with patch("yt_dlp.YoutubeDL", DeletedYDL):
+            res_del = download_tiktok_photos_job("https://www.tiktok.com/@u/photo/12345", "tt_del")
+        self.assertEqual(res_del.error, ErrorCode.NOT_FOUND)
+
+        login_resp = SimpleNamespace(status_code=200, url="https://www.tiktok.com/login", text="", close=lambda: None)
+        with (
+            patch("yt_dlp.YoutubeDL", BrokenYDL),
+            patch.object(requests.Session, "get", return_value=login_resp),
+        ):
+            res_priv = download_tiktok_photos_job("https://www.tiktok.com/@u/photo/12345", "tt_priv")
+        self.assertEqual(res_priv.error, ErrorCode.PRIVATE_OR_LOGIN)
+
+    def test_download_tiktok_photos_and_cleanup(self) -> None:
+        import threading
+        import requests
+        from downloaders import PhotoPost, cleanup_job, download_tiktok_photos
+
+        TEMP_DIR.mkdir(parents=True, exist_ok=True)
+        post = PhotoPost(
+            post_id="12345",
+            title="Test",
+            cover_url="https://cdn1.tiktokcdn.com/cover.jpg",
+            image_urls=(
+                ("https://cdn1.tiktokcdn.com/1.jpg", "https://cdn2.tiktokcdn.com/1.jpg"),
+                ("https://cdn1.tiktokcdn.com/2.jpg", "https://cdn2.tiktokcdn.com/2.jpg"),
+                ("https://cdn1.tiktokcdn.com/3.jpg", "https://cdn2.tiktokcdn.com/3.jpg"),
+            ),
+        )
+
+        class FakeResp:
+            def __init__(self, status: int, ctype: str, data: bytes, cancel_on_iter: threading.Event | None = None) -> None:
+                self.status_code = status
+                self.headers = {"Content-Type": ctype, "Content-Length": str(len(data))}
+                self._data = data
+                self._cancel = cancel_on_iter
+            def iter_content(self, chunk_size: int = 1024):
+                if self._cancel is not None:
+                    yield self._data[:2]
+                    self._cancel.set()
+                    yield self._data[2:]
+                else:
+                    yield self._data
+            def close(self) -> None:
+                pass
+
+        # 1. 3 images OK (first mirror of slide 1 returns 403, second succeeds)
+        job1 = "tt_ok_1"
+        side_effects = [
+            FakeResp(403, "text/html", b""),
+            FakeResp(200, "image/jpeg", b"JPEG1"),
+            FakeResp(200, "image/jpeg", b"JPEG2"),
+            FakeResp(200, "image/jpeg", b"JPEG3"),
+        ]
+        with patch.object(requests.Session, "get", side_effect=side_effects):
+            res1 = download_tiktok_photos(post, job1)
+        self.assertTrue(res1.ok)
+        self.assertTrue(res1.is_photo_set)
+        self.assertEqual(res1.kind, "photos")
+        self.assertEqual(len(res1.photos), 3)
+        self.assertEqual(res1.path, res1.photos[0].path)
+        for p in res1.photos:
+            self.assertTrue(p.path.name.startswith(f"{job1}_"))
+            self.assertEqual(p.path.suffix, ".jpg")
+        cleanup_job(job1)
+        self.assertEqual(list(TEMP_DIR.glob(f"{job1}*")), [])
+
+        # 2. > MAX_PHOTO_SIZE_BYTES -> document_only=True; non-image MIME -> .bin + document_only=True
+        job2 = "tt_doc_2"
+        with (
+            patch("downloaders.tiktok_photos.MAX_PHOTO_SIZE_BYTES", 4),
+            patch.object(
+                requests.Session,
+                "get",
+                side_effect=[
+                    FakeResp(200, "image/jpeg", b"12345"),
+                    FakeResp(200, "application/octet-stream", b"12"),
+                    FakeResp(200, "image/png", b"12"),
+                ],
+            ),
+        ):
+            res2 = download_tiktok_photos(post, job2)
+        self.assertTrue(res2.ok)
+        self.assertTrue(res2.photos[0].document_only)
+        self.assertTrue(res2.photos[1].document_only)
+        self.assertEqual(res2.photos[1].path.suffix, ".bin")
+        self.assertFalse(res2.photos[2].document_only)
+        cleanup_job(job2)
+        self.assertEqual(list(TEMP_DIR.glob(f"{job2}*")), [])
+
+        # 3. Partial failure -> OK with skipped note
+        job3 = "tt_part_3"
+        with patch.object(
+            requests.Session,
+            "get",
+            side_effect=[
+                FakeResp(200, "image/jpeg", b"A"),
+                FakeResp(404, "text/html", b""),
+                FakeResp(404, "text/html", b""),
+                FakeResp(200, "image/jpeg", b"C"),
+            ],
+        ):
+            res3 = download_tiktok_photos(post, job3)
+        self.assertTrue(res3.ok)
+        self.assertEqual(len(res3.photos), 2)
+        self.assertIn("skipped", res3.detail)
+        cleanup_job(job3)
+        self.assertEqual(list(TEMP_DIR.glob(f"{job3}*")), [])
+
+        # 4. Total > MAX_FILE_SIZE_BYTES -> TOO_LARGE and files deleted
+        job4 = "tt_big_4"
+        with (
+            patch("downloaders.tiktok_photos.MAX_FILE_SIZE_BYTES", 5),
+            patch.object(
+                requests.Session,
+                "get",
+                side_effect=[
+                    FakeResp(200, "image/jpeg", b"1234"),
+                    FakeResp(200, "image/jpeg", b"1234"),
+                ],
+            ),
+        ):
+            res4 = download_tiktok_photos(post, job4)
+        self.assertEqual(res4.error, ErrorCode.TOO_LARGE)
+        self.assertEqual(list(TEMP_DIR.glob(f"{job4}*")), [])
+
+        # 5. Cancel mid-way -> TIMEOUT and files deleted
+        job5 = "tt_cx_5"
+        cancel_ev = threading.Event()
+        with patch.object(
+            requests.Session,
+            "get",
+            return_value=FakeResp(200, "image/jpeg", b"123456", cancel_on_iter=cancel_ev),
+        ):
+            res5 = download_tiktok_photos(post, job5, cancel_ev)
+        self.assertEqual(res5.error, ErrorCode.TIMEOUT)
+        self.assertEqual(list(TEMP_DIR.glob(f"{job5}*")), [])
+
+    def test_probe_ytdlp_and_download_audio_tiktok_photos(self) -> None:
+        from downloaders import PhotoPost, download_audio, probe_ytdlp
+
+        post = PhotoPost(
+            post_id="12345",
+            title="Photo Post",
+            cover_url="https://cdn.tiktokcdn.com/cover.jpg",
+            image_urls=(("https://cdn.tiktokcdn.com/1.jpg",), ("https://cdn.tiktokcdn.com/2.jpg",)),
+        )
+        audio_cand = MediaCandidate(url="https://www.tiktok.com/@u/video/12345", title="Audio", audio_only=True)
+        video_cand = MediaCandidate(url="https://www.tiktok.com/@u/video/999", title="Video", height=720)
+
+        # /photo/ link -> canonicalised + photo candidate
+        with (
+            patch("downloaders.ytdlp._probe_once", return_value=(ProbeResult(ErrorCode.OK, (audio_cand,)), False)) as mock_probe,
+            patch("downloaders.ytdlp.fetch_tiktok_photo_post", return_value=post),
+        ):
+            res = probe_ytdlp("https://www.tiktok.com/@u/photo/12345?x=1", "tiktok")
+        self.assertEqual(mock_probe.call_args[0][0], "https://www.tiktok.com/@u/video/12345")
+        self.assertEqual(res.error, ErrorCode.OK)
+        self.assertTrue(res.candidates[0].is_photo_set)
+        self.assertEqual(res.candidates[0].photo_count, 2)
+        self.assertTrue(res.candidates[0].audio_available)
+        self.assertFalse(res.candidates[0].info_unavailable)
+
+        # Audio-only /video/ link -> photo candidate
+        with (
+            patch("downloaders.ytdlp._probe_once", return_value=(ProbeResult(ErrorCode.OK, (audio_cand,)), False)),
+            patch("downloaders.ytdlp.fetch_tiktok_photo_post", return_value=post),
+        ):
+            res2 = probe_ytdlp("https://www.tiktok.com/@u/video/12345", "tiktok")
+        self.assertTrue(res2.candidates[0].is_photo_set)
+
+        # Normal TikTok video -> unchanged, does not call fetch_tiktok_photo_post
+        with (
+            patch("downloaders.ytdlp._probe_once", return_value=(ProbeResult(ErrorCode.OK, (video_cand,)), False)),
+            patch("downloaders.ytdlp.fetch_tiktok_photo_post") as mock_fetch,
+        ):
+            res3 = probe_ytdlp("https://www.tiktok.com/@u/video/999", "tiktok")
+        mock_fetch.assert_not_called()
+        self.assertFalse(res3.candidates[0].is_photo_set)
+
+        # download_audio canonicalises /photo/ -> /video/
+        with patch("downloaders.ytdlp._attempt_with_backoff") as mock_attempt:
+            mock_attempt.return_value = SimpleNamespace(
+                try_lower=False,
+                result=DownloadResult(TEMP_DIR / "x.mp3", ErrorCode.OK, audio_only=True),
+            )
+            download_audio("https://www.tiktok.com/@u/photo/12345?x=1", "tt_aud", "tiktok")
+        self.assertEqual(mock_attempt.call_args[0][0], "https://www.tiktok.com/@u/video/12345")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
