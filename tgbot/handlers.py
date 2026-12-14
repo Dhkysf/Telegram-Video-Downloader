@@ -199,7 +199,7 @@ async def handle_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         if pending.preview is not None and not await safe_delete(pending.preview):
             await finish_preview(pending, CANCELLED_NOTE)
         return
-    if action not in ("dl", "au", "br"):
+    if action not in ("dl", "au", "ph", "br"):
         await _answer(query, "")
         return
     if action == "br" and not (
@@ -215,7 +215,14 @@ async def handle_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     candidate: Optional[MediaCandidate] = None
     idx: Optional[int] = None
     audio = action == "au"
-    if action in ("dl", "au"):
+    photos = action == "ph"
+    if photos:
+        if len(parts) != 2 or not pending.probe.candidates or not pending.probe.candidates[0].is_photo_set:
+            await _answer(query, EXPIRED_TEXT, alert=True)
+            return
+        candidate = pending.probe.candidates[0]
+        idx = 0
+    elif action in ("dl", "au"):
         try:
             if len(parts) != 3:
                 raise ValueError("missing index")
@@ -233,16 +240,19 @@ async def handle_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await _answer(query, "")
         if candidate is not None and idx is not None:
             audio_text = audio or candidate.audio_only
-            if pending.probe.via_browser:
+            if photos:
+                label = f"{candidate.photo_count} foto"
+            elif pending.probe.via_browser:
                 label = f"audio dari video #{idx + 1}" if audio_text else f"video #{idx + 1}"
             else:
                 label = "audio ini" if audio_text else "video ini"
             if not await finish_preview(pending, CHOSEN_NOTE.format(label=label)):
                 return
-            runner = make_runner(pending.platform, pending.url, candidate, pending.probe, audio=audio)
+            runner = make_runner(pending.platform, pending.url, candidate, pending.probe, audio=audio, photos=photos)
             await process_download(
                 context, pending.message, user.id, pending.platform, pending.site, runner, state,
-                audio=audio_text, delete_after_success=pending.preview,
+                audio=audio_text, photo_count=candidate.photo_count if photos else 0,
+                delete_after_success=pending.preview,
             )
         else:
             if not await finish_preview(pending, BROWSER_NOTE):

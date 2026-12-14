@@ -27,6 +27,7 @@ ACTIVE_JOB_TEXT = "⏳ Video kamu sebelumnya masih diproses. Tunggu sampai seles
 COOLDOWN_TEXT = "🕐 Pelan-pelan ya, tunggu {seconds} detik lagi sebelum kirim link baru."
 STATUS_TEXT = "⏳ Mengunduh video dari {platform}..."
 STATUS_AUDIO_TEXT = "⏳ Mengunduh audio dari {platform}..."
+STATUS_PHOTOS_TEXT = "⏳ Mengunduh {count} foto dari {platform}..."
 CHECKING_TEXT = "🔎 Memeriksa link dari {site}..."
 BROWSER_TEXT = (
     "🌐 Videonya belum ketemu dengan cara biasa. Sekarang aku buka halamannya pakai "
@@ -35,6 +36,7 @@ BROWSER_TEXT = (
 BROWSER_FORCED_TEXT = "🌐 Oke, aku buka halamannya pakai browser. Tunggu sebentar ya (bisa sampai 1 menit)..."
 CONFIRM_QUESTION = "Betul ini video yang mau kamu unduh?"
 CONFIRM_AUDIO_QUESTION = "Betul ini audio yang mau kamu unduh?"
+CONFIRM_PHOTOS_QUESTION = "Betul ini foto yang mau kamu unduh?"
 CHOOSE_QUESTION = "Pilih video yang mau diunduh:"
 ONLY_ADS_TEXT = (
     "⚠️ Aku cuma menemukan video yang kelihatannya iklan, jadi tidak aku unduh. "
@@ -48,6 +50,7 @@ AUDIO_BUTTON_TEXT = "🎵 Audio saja"
 BROWSER_NOTE = "🔍 Mencari ulang pakai browser..."
 SUCCESS_CAPTION = "✅ Video {platform} berhasil diunduh ({size:.2f} MB)"
 SUCCESS_AUDIO_CAPTION = "✅ Audio {platform} berhasil diunduh ({size:.2f} MB)"
+SUCCESS_PHOTOS_CAPTION = "✅ {count} foto {platform} berhasil diunduh ({size:.2f} MB)"
 GENERIC_APOLOGY = "⚠️ Maaf, terjadi kesalahan. Silakan coba lagi nanti."
 ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.TOO_LARGE: (

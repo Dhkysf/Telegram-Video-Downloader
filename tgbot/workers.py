@@ -14,6 +14,7 @@ from downloaders import (
     cleanup_job,
     download_audio,
     download_browser_stream,
+    download_tiktok_photos_job,
     get_generic,
     get_instagram,
     get_tiktok,
@@ -85,14 +86,22 @@ async def run_worker(
 
 
 def make_runner(
-    platform: str, url: str, candidate: MediaCandidate, probe: ProbeResult, audio: bool = False
+    platform: str,
+    url: str,
+    candidate: MediaCandidate,
+    probe: ProbeResult,
+    audio: bool = False,
+    photos: bool = False,
 ) -> JobRunner:
     """Return the blocking download function for the chosen candidate.
 
     ``audio`` downloads only the audio track (sent with send_audio).
+    ``photos`` downloads a TikTok photo slideshow.
     """
     if candidate.via_browser:
         return lambda job_id, event: download_browser_stream(candidate, probe, job_id, event, audio_only=audio)
+    if photos or (not audio and candidate.is_photo_set):
+        return lambda job_id, event: download_tiktok_photos_job(url, job_id, event)
     if audio:
         return lambda job_id, event: download_audio(url, job_id, platform, event)
     downloader = DOWNLOADERS[platform]

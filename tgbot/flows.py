@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import time
 from typing import Optional
@@ -29,7 +30,7 @@ from downloaders import (
 from tgbot.links import site_name
 from tgbot.preview import auto_pick, send_preview
 from tgbot.state import BotState, PendingChoice, _cache_get, _cache_put, probe_cache_key
-from tgbot.telegram_io import safe_delete, safe_edit, safe_reply, send_video_file, tg_call
+from tgbot.telegram_io import safe_delete, safe_edit, safe_reply, send_photo_set, send_video_file, tg_call
 from tgbot.texts import (
     BROWSER_FORCED_TEXT,
     BROWSER_TEXT,
@@ -37,9 +38,11 @@ from tgbot.texts import (
     ERROR_MESSAGES,
     ONLY_ADS_TEXT,
     STATUS_AUDIO_TEXT,
+    STATUS_PHOTOS_TEXT,
     STATUS_TEXT,
     SUCCESS_AUDIO_CAPTION,
     SUCCESS_CAPTION,
+    SUCCESS_PHOTOS_CAPTION,
 )
 from tgbot.workers import JobRunner, make_runner, run_worker
 
@@ -59,26 +62,27 @@ async def process_download(
     state: BotState,
     status: Optional[Message] = None,
     audio: bool = False,
+    photo_count: int = 0,
     delete_after_success: Optional[Message] = None,
 ) -> None:
-    """Download one video for a user and send it back (always cleans up).
-
-    Args:
-        message: The user's original message; the video is sent as a reply.
-        runner: Blocking ``(job_id, cancel_event) -> DownloadResult``.
-        status: Existing status message to reuse, or None to create one.
-        audio: The user asked for audio only (changes the status text).
-        delete_after_success: Optional preview message to delete after upload succeeds.
-    """
+    """Download one video, audio, or photo slideshow for a user and send it back."""
     job_id = new_job_id(platform)
     started = time.monotonic()
     outcome = ErrorCode.UNKNOWN
     size_mb = 0.0
     cancel_event = threading.Event()
-    status_text = (STATUS_AUDIO_TEXT if audio else STATUS_TEXT).format(platform=site)
+    if photo_count > 0:
+        status_text = STATUS_PHOTOS_TEXT.format(count=photo_count, platform=site)
+        mode = "photos"
+    elif audio:
+        status_text = STATUS_AUDIO_TEXT.format(platform=site)
+        mode = "audio"
+    else:
+        status_text = STATUS_TEXT.format(platform=site)
+        mode = "video"
     logger.info(
         "Job %s started: user=%s platform=%s site=%s mode=%s",
-        job_id, user_id, platform, site, "audio" if audio else "video",
+        job_id, user_id, platform, site, mode,
     )
     try:
         free_bytes = await asyncio.to_thread(free_disk_bytes, TEMP_DIR)
@@ -115,7 +119,16 @@ async def process_download(
 
         path = result.path
         if outcome is ErrorCode.OK:
-            if path is None or not path.is_file():
+            if result.is_photo_set:
+                if not all(p.path.is_file() for p in result.photos):
+                    outcome = ErrorCode.UNKNOWN
+                    logger.warning("Job %s reported OK but a photo file is missing", job_id)
+                else:
+                    size_bytes = sum(p.path.stat().st_size for p in result.photos)
+                    size_mb = size_bytes / (1024 * 1024)
+                    if size_bytes > MAX_FILE_SIZE_BYTES:
+                        outcome = ErrorCode.TOO_LARGE
+            elif path is None or not path.is_file():
                 outcome = ErrorCode.UNKNOWN
                 logger.warning("Job %s reported OK but no file exists", job_id)
             else:
@@ -124,7 +137,15 @@ async def process_download(
                 if size_bytes > MAX_FILE_SIZE_BYTES:
                     outcome = ErrorCode.TOO_LARGE
 
-        if outcome is ErrorCode.OK and path is not None:
+        if outcome is ErrorCode.OK and result.is_photo_set:
+            caption = SUCCESS_PHOTOS_CAPTION.format(count=len(result.photos), platform=site, size=size_mb)
+            m = re.search(r"\((\d+) skipped\)", result.detail)
+            if m and int(m.group(1)) > 0:
+                caption += f" ({m.group(1)} foto gagal diambil)"
+            await send_photo_set(context, message, result.photos, caption)
+            await safe_delete(status)
+            await safe_delete(delete_after_success)
+        elif outcome is ErrorCode.OK and path is not None:
             template = SUCCESS_AUDIO_CAPTION if result.audio_only else SUCCESS_CAPTION
             caption = template.format(platform=site, size=size_mb)
             await send_video_file(context, message, path, caption, audio_only=result.audio_only)
@@ -302,7 +323,8 @@ async def check_link(
                 return
             runner = make_runner(platform, url, candidate, probe)
             await process_download(
-                context, message, user_id, platform, site, runner, state, status, audio=candidate.audio_only
+                context, message, user_id, platform, site, runner, state, status,
+                audio=candidate.audio_only, photo_count=candidate.photo_count,
             )
             return
         pending = PendingChoice(user_id, message, url, platform, site, probe, time.monotonic())

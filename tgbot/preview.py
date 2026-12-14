@@ -14,7 +14,13 @@ from telegram.error import BadRequest, Forbidden, TelegramError
 from downloaders import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, MediaCandidate, ProbeResult, browser_available
 from tgbot.state import PENDING_MAX_ENTRIES, BotState, PendingChoice, purge_expired
 from tgbot.telegram_io import tg_call
-from tgbot.texts import AUDIO_BUTTON_TEXT, CHOOSE_QUESTION, CONFIRM_AUDIO_QUESTION, CONFIRM_QUESTION
+from tgbot.texts import (
+    AUDIO_BUTTON_TEXT,
+    CHOOSE_QUESTION,
+    CONFIRM_AUDIO_QUESTION,
+    CONFIRM_PHOTOS_QUESTION,
+    CONFIRM_QUESTION,
+)
 
 logger = logging.getLogger("video_bot.preview")
 
@@ -94,40 +100,52 @@ def build_preview(site: str, probe: ProbeResult, allow_browser: bool) -> tuple[s
         kind = "photo-bytes" if probe.screenshot else "text"
     else:
         candidate = probe.candidates[0]
-        if candidate.info_unavailable:
-            lines.append(f"🎬 Video {html.escape(site)}")
-            lines.append("ℹ️ Detail videonya tidak bisa dibaca sekarang, tapi masih bisa dicoba lewat jalur cadangan.")
+        if candidate.is_photo_set:
+            n = candidate.photo_count
+            lines.append(f"🖼️ Slideshow {html.escape(site)} — {n} foto")
+            if candidate.title:
+                lines.append(f"<b>{html.escape(_shorten(candidate.title, MAX_TITLE_CHARS))}</b>")
+            lines.append("")
+            lines.append(CONFIRM_PHOTOS_QUESTION)
+            rows.append([InlineKeyboardButton(f"🖼️ Unduh {n} foto", callback_data="ph:TOKEN")])
+            if candidate.audio_available:
+                rows.append([InlineKeyboardButton(AUDIO_BUTTON_TEXT, callback_data="au:TOKEN:0")])
+            kind = "photo-url" if candidate.thumbnail else "text"
         else:
-            title = candidate.title or "(tanpa judul)"
-            lines.append(f"🎬 <b>{html.escape(_shorten(title, MAX_TITLE_CHARS))}</b>")
-            source = f"🌐 {html.escape(site)}"
-            if candidate.uploader:
-                source += f" · 👤 {html.escape(_shorten(candidate.uploader, 60))}"
-            lines.append(source)
-            facts = [f"⏱ {format_duration(candidate.duration)}"]
-            if candidate.audio_only:
-                facts.append("🎵 audio saja")
-            elif candidate.height:
-                facts.append(f"📺 {candidate.height}p")
-            if candidate.size_bytes:
-                facts.append(f"📦 {_size_text(candidate.size_bytes)}")
-            lines.append(" · ".join(facts))
-            if candidate.size_bytes and candidate.size_bytes > MAX_FILE_SIZE_BYTES:
-                lines.append(
-                    f"⚠️ Perkiraan ukurannya di atas {MAX_FILE_SIZE_MB} MB. Nanti aku coba resolusi lebih "
-                    "kecil, tapi bisa saja tetap kebesaran."
-                )
-        lines.append("")
-        lines.append(CONFIRM_AUDIO_QUESTION if candidate.audio_only else CONFIRM_QUESTION)
-        confirm_label = "✅ Ya, unduh audio" if candidate.audio_only else "✅ Ya, unduh"
-        rows.append([InlineKeyboardButton(confirm_label, callback_data="dl:TOKEN:0")])
-        # Audio-only sources need no extra button; TikTok without info would rely
-        # on the video-only scraper, so audio is not offered there either.
-        if not candidate.audio_only and not candidate.info_unavailable:
-            rows.append([InlineKeyboardButton(AUDIO_BUTTON_TEXT, callback_data="au:TOKEN:0")])
-        if allow_browser and probe.can_try_browser:
-            rows.append([InlineKeyboardButton("🔍 Bukan ini, cari pakai browser", callback_data="br:TOKEN")])
-        kind = "photo-url" if candidate.thumbnail else "text"
+            if candidate.info_unavailable:
+                lines.append(f"🎬 Video {html.escape(site)}")
+                lines.append("ℹ️ Detail videonya tidak bisa dibaca sekarang, tapi masih bisa dicoba lewat jalur cadangan.")
+            else:
+                title = candidate.title or "(tanpa judul)"
+                lines.append(f"🎬 <b>{html.escape(_shorten(title, MAX_TITLE_CHARS))}</b>")
+                source = f"🌐 {html.escape(site)}"
+                if candidate.uploader:
+                    source += f" · 👤 {html.escape(_shorten(candidate.uploader, 60))}"
+                lines.append(source)
+                facts = [f"⏱ {format_duration(candidate.duration)}"]
+                if candidate.audio_only:
+                    facts.append("🎵 audio saja")
+                elif candidate.height:
+                    facts.append(f"📺 {candidate.height}p")
+                if candidate.size_bytes:
+                    facts.append(f"📦 {_size_text(candidate.size_bytes)}")
+                lines.append(" · ".join(facts))
+                if candidate.size_bytes and candidate.size_bytes > MAX_FILE_SIZE_BYTES:
+                    lines.append(
+                        f"⚠️ Perkiraan ukurannya di atas {MAX_FILE_SIZE_MB} MB. Nanti aku coba resolusi lebih "
+                        "kecil, tapi bisa saja tetap kebesaran."
+                    )
+            lines.append("")
+            lines.append(CONFIRM_AUDIO_QUESTION if candidate.audio_only else CONFIRM_QUESTION)
+            confirm_label = "✅ Ya, unduh audio" if candidate.audio_only else "✅ Ya, unduh"
+            rows.append([InlineKeyboardButton(confirm_label, callback_data="dl:TOKEN:0")])
+            # Audio-only sources need no extra button; TikTok without info would rely
+            # on the video-only scraper, so audio is not offered there either.
+            if not candidate.audio_only and not candidate.info_unavailable:
+                rows.append([InlineKeyboardButton(AUDIO_BUTTON_TEXT, callback_data="au:TOKEN:0")])
+            if allow_browser and probe.can_try_browser:
+                rows.append([InlineKeyboardButton("🔍 Bukan ini, cari pakai browser", callback_data="br:TOKEN")])
+            kind = "photo-url" if candidate.thumbnail else "text"
     rows.append([InlineKeyboardButton("❌ Batal", callback_data="cx:TOKEN")])
     text = "\n".join(lines)
     if kind != "text" and len(text) > CAPTION_LIMIT:
