@@ -202,6 +202,8 @@ tgbot_tray/             Tray controller backend (supervisor, log rotation, IPC)
 tgbot/                  Telegram bot package (handlers, flows, preview, state, settings)
 downloaders/            yt-dlp, TikTok scraper, Playwright browser, GuardProxy
 tests/                  Offline unit and smoke tests
+docs/                   Project progress and architecture decisions
+.agents/skills/         Step-by-step agent procedures
 create_shortcuts.ps1    Creates project, Desktop, and Startup shortcuts
 ```
 
@@ -215,6 +217,7 @@ Run all offline checks:
 
 Expected result: All tests pass and `--selftest` exits `0`.
 
+- See [CHANGELOG.md](CHANGELOG.md), [docs/PROGRESS.md](docs/PROGRESS.md), and [docs/DECISIONS.md](docs/DECISIONS.md) for release history, current status, and design decisions.
 - AI agents: read `AGENTS.md` and `.agents/rules/` before editing.
 - Commits follow Conventional Commits (`type(section): description`).
 - Never commit `config.py`, `instagram_cookies.txt`, logs, or `*.lnk`.
