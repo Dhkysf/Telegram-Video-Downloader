@@ -5,12 +5,14 @@ from .common import (
     DEFAULT_MAX_HEIGHT,
     MAX_FILE_SIZE_BYTES,
     MAX_FILE_SIZE_MB,
+    MAX_PHOTO_SIZE_BYTES,
     MIN_FREE_DISK_BYTES,
     PROJECT_ROOT,
     TEMP_DIR,
     DownloadResult,
     ErrorCode,
     MediaCandidate,
+    PhotoFile,
     ProbeResult,
     backoff_delay,
     cleanup_job,
@@ -23,7 +25,13 @@ from .common import (
     runtime_info,
 )
 from .probe import probe_with_browser, should_try_browser
-from .tiktok import scrape_tiktok
+from .tiktok import normalize_tiktok_url, scrape_tiktok
+from .tiktok_photos import (
+    PhotoPost,
+    download_tiktok_photos,
+    download_tiktok_photos_job,
+    fetch_tiktok_photo_post,
+)
 from .ytdlp import (
     describe_site,
     download_audio,
@@ -40,12 +48,15 @@ __all__ = [
     "DEFAULT_MAX_HEIGHT",
     "MAX_FILE_SIZE_BYTES",
     "MAX_FILE_SIZE_MB",
+    "MAX_PHOTO_SIZE_BYTES",
     "MIN_FREE_DISK_BYTES",
     "PROJECT_ROOT",
     "TEMP_DIR",
     "DownloadResult",
     "ErrorCode",
     "MediaCandidate",
+    "PhotoFile",
+    "PhotoPost",
     "ProbeResult",
     "backoff_delay",
     "browser_available",
@@ -54,6 +65,9 @@ __all__ = [
     "describe_site",
     "download_audio",
     "download_browser_stream",
+    "download_tiktok_photos",
+    "download_tiktok_photos_job",
+    "fetch_tiktok_photo_post",
     "free_disk_bytes",
     "get_generic",
     "get_instagram",
@@ -63,6 +77,7 @@ __all__ = [
     "install_network_guard",
     "is_blocked_host",
     "new_job_id",
+    "normalize_tiktok_url",
     "prepare_temp_dir",
     "probe_with_browser",
     "probe_ytdlp",

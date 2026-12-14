@@ -33,6 +33,7 @@ INSTAGRAM_COOKIES_FILE: Path = PROJECT_ROOT / "instagram_cookies.txt"
 # --- Size limits ---------------------------------------------------------------
 MAX_FILE_SIZE_MB: int = 50  # Telegram Bot API upload limit for bots.
 MAX_FILE_SIZE_BYTES: int = MAX_FILE_SIZE_MB * 1024 * 1024
+MAX_PHOTO_SIZE_BYTES: int = 10 * 1024 * 1024  # Telegram Bot API photo upload limit.
 MIN_FREE_DISK_BYTES: int = 3 * MAX_FILE_SIZE_BYTES
 DEFAULT_MAX_HEIGHT: int = 720  # Default video resolution cap (pixels).
 
@@ -64,6 +65,14 @@ class ErrorCode(Enum):
 
 
 @dataclass(frozen=True)
+class PhotoFile:
+    """One downloaded image belonging to a photo-slideshow job."""
+
+    path: Path
+    document_only: bool = False
+
+
+@dataclass(frozen=True)
 class DownloadResult:
     """Result returned by every downloader (never a bare ``None``).
 
@@ -71,17 +80,32 @@ class DownloadResult:
         path: Absolute path of the downloaded file, or ``None`` on failure.
         error: Outcome classification; ``ErrorCode.OK`` on success.
         detail: Technical detail for server logs only (never shown to users).
+        audio_only: True when the site only offers audio (e.g. SoundCloud).
+        photos: Downloaded slideshow images; ``path`` holds the first image.
     """
 
     path: Optional[Path]
     error: ErrorCode
     detail: str = ""
     audio_only: bool = False  # True when the site only offers audio (e.g. SoundCloud).
+    photos: tuple[PhotoFile, ...] = ()
 
     @property
     def ok(self) -> bool:
         """Return True when the download succeeded and a file path exists."""
-        return self.error is ErrorCode.OK and self.path is not None
+        return self.error is ErrorCode.OK and (self.path is not None or bool(self.photos))
+
+    @property
+    def is_photo_set(self) -> bool:
+        """Return True when the result contains a downloaded photo slideshow."""
+        return bool(self.photos)
+
+    @property
+    def kind(self) -> str:
+        """Return ``'photos'``, ``'audio'``, or ``'video'``."""
+        if self.photos:
+            return "photos"
+        return "audio" if self.audio_only else "video"
 
 
 # =============================================================================
@@ -229,6 +253,13 @@ class MediaCandidate:
     stream_kind: str = ""
     via_browser: bool = False
     info_unavailable: bool = False
+    photo_count: int = 0
+    audio_available: bool = False
+
+    @property
+    def is_photo_set(self) -> bool:
+        """Return True when this candidate represents a photo slideshow."""
+        return self.photo_count > 0
 
 
 @dataclass(frozen=True)

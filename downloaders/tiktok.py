@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import requests
 
@@ -30,6 +30,7 @@ from .common import (
     DownloadResult,
     ErrorCode,
     backoff_delay,
+    is_blocked_host,
     public_network_only,
 )
 
@@ -67,6 +68,7 @@ PRIVATE_MARKERS: tuple[str, ...] = ("private", "login")
 
 # --- TikTok short links & download ---------------------------------------------
 SHORT_LINK_HOSTS: tuple[str, ...] = ("vm.tiktok.com", "vt.tiktok.com")
+TIKTOK_POST_PATH_RE = re.compile(r"^/(?:@[^/]+/)?(photo|video)/(\d+)(?:/|$)")
 DOWNLOAD_CHUNK_SIZE: int = 256 * 1024
 REQUEST_TIMEOUT: tuple[float, float] = (HTTP_CONNECT_TIMEOUT, HTTP_READ_TIMEOUT)
 VIDEO_CONTENT_TYPES: tuple[str, ...] = ("video/", "application/octet-stream", "binary/octet-stream")
@@ -146,16 +148,70 @@ def _request(
     raise _ScrapeError(last_code, last_detail)
 
 
+def is_tiktok_host(host: str) -> bool:
+    """Return True if ``host`` is tiktok.com or a proper subdomain."""
+    host = host.lower().rstrip(".")
+    return host == "tiktok.com" or host.endswith(".tiktok.com")
+
+
+def _is_short_link(url: str) -> bool:
+    """Return True for vm./vt.tiktok.com or tiktok.com/t/ short links."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return host in SHORT_LINK_HOSTS or (is_tiktok_host(host) and parsed.path.startswith("/t/"))
+
+
 def _resolve_short_link(session: requests.Session, url: str, cancel_event: Optional[threading.Event]) -> str:
-    """Follow redirects of vm./vt.tiktok.com short links to the full video URL."""
-    host = (urlparse(url).hostname or "").lower()
-    if host not in SHORT_LINK_HOSTS:
+    """Follow redirects of TikTok short links to the full post URL."""
+    if not _is_short_link(url):
         return url
     response = _request(session, "GET", url, cancel_event, allow_redirects=True, stream=True)
     try:
         return response.url or url
     finally:
         response.close()
+
+
+def normalize_tiktok_url(
+    url: str, cancel_event: Optional[threading.Event] = None
+) -> tuple[str, Optional[str], bool]:
+    """Resolve short links and rewrite ``/photo/<id>`` to ``/video/<id>``.
+
+    Returns:
+        ``(canonical_url, post_id, is_photo_path)``. Non-TikTok or blocked URLs
+        are returned unchanged as ``(url, None, False)``.
+    """
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if is_blocked_host(host) or not is_tiktok_host(host):
+        return url, None, False
+
+    resolved = url
+    if _is_short_link(url):
+        try:
+            with public_network_only(), requests.Session() as session:
+                session.headers.update(
+                    {"User-Agent": BROWSER_USER_AGENT, "Accept-Language": "en-US,en;q=0.9"}
+                )
+                resolved = _resolve_short_link(session, url, cancel_event)
+        except _ScrapeError as exc:
+            logger.debug("Could not resolve TikTok short link: %s", exc.detail)
+            return url, None, False
+
+    parsed = urlparse(resolved)
+    host = (parsed.hostname or "").lower()
+    if is_blocked_host(host) or not is_tiktok_host(host):
+        return url, None, False
+
+    match = TIKTOK_POST_PATH_RE.match(parsed.path)
+    if not match:
+        return resolved, None, False
+
+    kind, post_id = match.group(1), match.group(2)
+    is_photo_path = kind == "photo"
+    new_path = parsed.path[: match.start(1)] + "video/" + post_id
+    canonical = urlunparse((parsed.scheme, parsed.netloc, new_path, "", "", ""))
+    return canonical, post_id, is_photo_path
 
 
 def _extract_token(page: str) -> str:

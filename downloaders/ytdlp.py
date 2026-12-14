@@ -47,7 +47,8 @@ from .common import (
     public_network_only,
     write_cookie_file,
 )
-from .tiktok import scrape_tiktok
+from .tiktok import normalize_tiktok_url, scrape_tiktok
+from .tiktok_photos import fetch_tiktok_photo_post
 
 logger = logging.getLogger(__name__)
 
@@ -628,6 +629,8 @@ def _download_capped(
     audio_only: bool = False,
 ) -> DownloadResult:
     """Try each resolution cap until the video fits under the size limit."""
+    if platform == "tiktok":
+        url, _, _ = normalize_tiktok_url(url, cancel_event)
     options = dict(extra_options or {})
     if platform == "instagram" and "cookiefile" not in options:
         cookiefile = _prepare_cookiefile(job_id)
@@ -800,14 +803,18 @@ def probe_ytdlp(url: str, platform: str, cancel_event: Optional[threading.Event]
     """
     probe_id = new_job_id(f"probe-{platform}")
     result = ProbeResult(ErrorCode.UNKNOWN, detail="not started")
+    probe_url = url
+    is_photo_path = False
     install_ytdlp_guard()
     try:
         with public_network_only():
+            if platform == "tiktok":
+                probe_url, _, is_photo_path = normalize_tiktok_url(url, cancel_event)
             for attempt in range(1, MAX_SOURCE_ATTEMPTS + 1):
                 if cancel_event is not None and cancel_event.is_set():
                     result = ProbeResult(ErrorCode.TIMEOUT, detail="cancelled")
                     break
-                result, retryable = _probe_once(url, probe_id, platform, cancel_event)
+                result, retryable = _probe_once(probe_url, probe_id, platform, cancel_event)
                 if not retryable or attempt == MAX_SOURCE_ATTEMPTS:
                     break
                 delay = backoff_delay(attempt)
@@ -817,6 +824,33 @@ def probe_ytdlp(url: str, platform: str, cancel_event: Optional[threading.Event]
                     break
                 if cancel_event is None:
                     time.sleep(delay)
+            if platform == "tiktok" and result.error is not ErrorCode.TIMEOUT:
+                ytdlp_audio_only = (
+                    result.error is ErrorCode.OK
+                    and bool(result.candidates)
+                    and result.candidates[0].audio_only
+                )
+                if is_photo_path or ytdlp_audio_only:
+                    if cancel_event is not None and cancel_event.is_set():
+                        result = ProbeResult(ErrorCode.TIMEOUT, detail="cancelled")
+                    else:
+                        post = fetch_tiktok_photo_post(probe_url, cancel_event)
+                        if post is not None:
+                            base = result.candidates[0] if result.candidates else None
+                            photo_cand = MediaCandidate(
+                                url=probe_url,
+                                title=post.title or (base.title if base else ""),
+                                duration=base.duration if base else None,
+                                thumbnail=post.cover_url or (base.thumbnail if base else ""),
+                                uploader=base.uploader if base else "",
+                                photo_count=len(post.image_urls),
+                                audio_available=base is not None,
+                            )
+                            result = ProbeResult(
+                                ErrorCode.OK,
+                                (photo_cand,),
+                                detail=f"tiktok_photos:{len(post.image_urls)}",
+                            )
     except Exception as exc:  # Defensive: the caller must never see an exception.
         logger.warning("probe_ytdlp crashed for %s", probe_id, exc_info=True)
         result = ProbeResult(ErrorCode.UNKNOWN, detail=f"{type(exc).__name__}: {exc}"[:500])
@@ -825,7 +859,7 @@ def probe_ytdlp(url: str, platform: str, cancel_event: Optional[threading.Event]
     if platform == "tiktok" and result.error in TIKTOK_SCRAPER_RETRY_CODES:
         return ProbeResult(
             ErrorCode.OK,
-            (MediaCandidate(url=url, info_unavailable=True),),
+            (MediaCandidate(url=probe_url, info_unavailable=True),),
             detail=f"yt-dlp probe failed, scraper may work: {result.detail}"[:500],
         )
     return result
