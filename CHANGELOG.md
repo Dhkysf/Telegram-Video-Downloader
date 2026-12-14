@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
 ### Added
 - TikTok photo slideshows:
   - Preview shows the cover photo, photo count, and `🖼️ Unduh N foto` button.
@@ -17,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Confirmation preview is deleted after a successful download or cancel, and kept on failure so the user can see what failed.
-- Pressing `🌐 Cari pakai browser` replaces the old preview only after the new browser preview is sent.
+- Pressing `🔍 Bukan ini, cari pakai browser` replaces the old preview only after the new browser preview is sent.
 
 ## [1.0.0] - 2026-11-26
 
@@ -32,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/ping` and `/health` commands, user allow-list (`ALLOWED_USER_IDS`), per-user cooldown, and one-active-job-per-user abuse protection.
 - Windows system-tray controller (`tray_app.pyw`) with status colours, auto-restart backoff, daily `yt-dlp` updates, and Startup shortcut (`create_shortcuts.ps1`).
 
-[Unreleased]: https://github.com/Dhkysf/Telegram-Video-Downloader/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Dhkysf/Telegram-Video-Downloader/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Dhkysf/Telegram-Video-Downloader/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Dhkysf/Telegram-Video-Downloader/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Dhkysf/Telegram-Video-Downloader/releases/tag/v1.0.0

@@ -29,3 +29,4 @@ description: Step-by-step procedure to prepare a SemVer release commit and GitHu
    - Paste the `## [X.Y.Z]` section from `CHANGELOG.md`.
    - Do **not** press **Generate release notes** (it overwrites the pasted text).
    - Publish the release.
+7. **Sync local tags:** After the owner publishes the GitHub Release, run `git fetch --tags` so the local clone has the new tag.

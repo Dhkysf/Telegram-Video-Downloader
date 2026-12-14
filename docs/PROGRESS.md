@@ -2,18 +2,16 @@
 
 ## Current version
 
-- **Released:** `v1.1.0` (`2026-12-02`)
-- **Unreleased on `main`:** TikTok photo slideshows (preview with photo count, `Unduh N foto`, albums of 10, document fallback, `Audio saja`, `/photo/` and short links).
+- **Released:** `v1.2.0` (`2026-12-14`)
 
 ## Next
 
-- Release `v1.2.0` using [the release skill](../.agents/skills/release/SKILL.md).
+- None planned.
 
 ## Known issues / backlog
 
 - Browser audio candidates are labelled `"audio dari video #N"` while the button says `"Audio N"`.
 - 2 tray tests in `tests/test_tray_controller.py` are Windows-only and fail on Linux (process-tree / venv-shim tests are skipped on non-Windows, but other tests may still assume Windows behaviour).
-- *(Found by agent)* Local git clone has no fetched tags (`git tag` is empty; `v1.0.0` and `v1.1.0` exist on GitHub).
 
 ## Recently done
 
