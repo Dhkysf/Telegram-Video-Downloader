@@ -21,7 +21,7 @@ from telegram import Chat, Message, MessageEntity, Update, User
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, NetworkError
 
-from downloaders import DownloadResult, ErrorCode, MediaCandidate, ProbeResult, TEMP_DIR
+from downloaders import DownloadResult, ErrorCode, MediaCandidate, PhotoFile, ProbeResult, TEMP_DIR
 from downloaders.ytdlp import build_audio_format_selector
 import tgbot.flows
 import tgbot.handlers
@@ -101,6 +101,9 @@ class FakeBot:
         self.videos: list[dict[str, object]] = []
         self.audios: list[dict[str, object]] = []
         self.messages: list[dict[str, object]] = []
+        self.media_groups: list[dict[str, object]] = []
+        self.photos: list[dict[str, object]] = []
+        self.documents: list[dict[str, object]] = []
 
     async def send_video(self, video: object, **kwargs: object) -> FakeSentMessage:
         data = video.read()  # type: ignore[attr-defined]
@@ -115,6 +118,28 @@ class FakeBot:
     async def send_message(self, chat_id: int, text: str, **kwargs: object) -> FakeSentMessage:
         self.messages.append({"chat_id": chat_id, "text": text, **kwargs})
         return FakeSentMessage(text=text, **kwargs)
+
+    async def send_media_group(self, media: list[object], **kwargs: object) -> tuple[FakeSentMessage, ...]:
+        items: list[dict[str, object]] = []
+        for item in media:
+            items.append({
+                "type": getattr(item, "type", ""),
+                "caption": getattr(item, "caption", None),
+                "filename": getattr(item.media, "filename", ""),  # type: ignore[attr-defined]
+                "bytes": getattr(item.media, "input_file_content", b""),  # type: ignore[attr-defined]
+            })
+        self.media_groups.append({"items": items, **kwargs})
+        return tuple(FakeSentMessage(caption=str(it["caption"] or "")) for it in items)
+
+    async def send_photo(self, photo: object, **kwargs: object) -> FakeSentMessage:
+        data = photo.read()  # type: ignore[attr-defined]
+        self.photos.append({"bytes": data, **kwargs})
+        return FakeSentMessage(caption=str(kwargs.get("caption", "")))
+
+    async def send_document(self, document: object, **kwargs: object) -> FakeSentMessage:
+        data = document.read()  # type: ignore[attr-defined]
+        self.documents.append({"bytes": data, **kwargs})
+        return FakeSentMessage(caption=str(kwargs.get("caption", "")))
 
 
 def make_message(
@@ -1831,6 +1856,238 @@ class TikTokPhotoTests(unittest.TestCase):
             )
             download_audio("https://www.tiktok.com/@u/photo/12345?x=1", "tt_aud", "tiktok")
         self.assertEqual(mock_attempt.call_args[0][0], "https://www.tiktok.com/@u/video/12345")
+
+
+class TikTokPhotoSlideshowFlowTests(unittest.TestCase):
+    def _make_context(self, state: tgbot.state.BotState) -> SimpleNamespace:
+        return SimpleNamespace(
+            bot=FakeBot(),
+            application=SimpleNamespace(bot_data={"state": state}),
+        )
+
+    def _make_photo_probe(self, count: int = 9, audio_available: bool = True) -> ProbeResult:
+        cand = MediaCandidate(
+            url="https://www.tiktok.com/@u/video/12345",
+            title="Liburan <Bali> & pantai",
+            thumbnail="https://cdn.example/cover.jpg",
+            photo_count=count,
+            audio_available=audio_available,
+        )
+        return ProbeResult(ErrorCode.OK, (cand,))
+
+    def test_photo_preview_buttons_and_html(self) -> None:
+        probe = self._make_photo_probe(count=9, audio_available=True)
+        text, markup, kind = tgbot.preview.build_preview("TikTok", probe, allow_browser=True)
+        self.assertEqual(kind, "photo-url")
+        assert_valid_html(text)
+        self.assertIn("🖼️ Slideshow TikTok — 9 foto", text)
+        self.assertIn("Liburan &lt;Bali&gt; &amp; pantai", text)
+        self.assertIn("Betul ini foto yang mau kamu unduh?", text)
+        callbacks = [str(b.callback_data) for row in markup.inline_keyboard for b in row]
+        self.assertEqual(callbacks, ["ph:TOKEN", "au:TOKEN:0", "cx:TOKEN"])
+
+        probe_no_audio = self._make_photo_probe(count=4, audio_available=False)
+        _, markup2, _ = tgbot.preview.build_preview("TikTok", probe_no_audio, allow_browser=True)
+        callbacks2 = [str(b.callback_data) for row in markup2.inline_keyboard for b in row]
+        self.assertEqual(callbacks2, ["ph:TOKEN", "cx:TOKEN"])
+
+    def test_callback_pattern_registers_ph(self) -> None:
+        import bot
+        from telegram.ext import CallbackQueryHandler
+
+        app = bot.build_application("123:ABC", make_state().settings)
+        handlers = [h for grp in app.handlers.values() for h in grp if isinstance(h, CallbackQueryHandler)]
+        self.assertTrue(any(h.pattern and h.pattern.match("ph:abc123") for h in handlers))
+
+    def test_ph_flow_3_photos_and_partial(self) -> None:
+        async def run() -> None:
+            for skipped_detail, expect_partial in [("tiktok_photos:3", False), ("tiktok_photos:3/4 (1 skipped)", True)]:
+                state = make_state()
+                ctx = self._make_context(state)
+                msg = make_message("https://www.tiktok.com/@u/photo/12345", user_id=11, chat_id=11, message_id=10)
+                probe = self._make_photo_probe(count=3)
+                sent_messages: list[FakeSentMessage] = []
+
+                async def fake_reply_photo(self_msg: Message, **kwargs: object) -> FakeSentMessage:
+                    m = FakeSentMessage(**kwargs)
+                    sent_messages.append(m)
+                    return m
+
+                async def fake_reply_text(self_msg: Message, text: str = "", **kwargs: object) -> FakeSentMessage:
+                    m = FakeSentMessage(text=text, **kwargs)
+                    sent_messages.append(m)
+                    return m
+
+                def fake_photos_job(url: str, job_id: str, cancel_event: object = None) -> DownloadResult:
+                    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+                    files = []
+                    for i in range(1, 4):
+                        p = TEMP_DIR / f"{job_id}_{i:02d}.jpg"
+                        p.write_bytes(f"img{i}".encode())
+                        files.append(PhotoFile(p))
+                    return DownloadResult(files[0].path, ErrorCode.OK, skipped_detail, photos=tuple(files))
+
+                with (
+                    patch.object(Message, "reply_photo", fake_reply_photo),
+                    patch.object(Message, "reply_text", fake_reply_text),
+                    patch("tgbot.workers.download_tiktok_photos_job", side_effect=fake_photos_job),
+                ):
+                    pending = tgbot.state.PendingChoice(11, msg, "https://www.tiktok.com/@u/photo/12345", "tiktok", "TikTok", probe, time.monotonic())
+                    await tgbot.preview.send_preview(pending, state)
+                    token = next(iter(state.pending))
+                    query = FakeQuery(f"ph:{token}")
+                    upd = SimpleNamespace(callback_query=query, effective_user=User(11, "u11", False))
+                    await tgbot.handlers.handle_choice(upd, ctx)
+
+                self.assertEqual(len(ctx.bot.media_groups), 1)
+                items = ctx.bot.media_groups[0]["items"]
+                self.assertEqual([it["type"] for it in items], ["photo", "photo", "photo"])
+                self.assertEqual([it["bytes"] for it in items], [b"img1", b"img2", b"img3"])
+                self.assertIn("✅ 3 foto TikTok berhasil diunduh", str(items[0]["caption"]))
+                if expect_partial:
+                    self.assertIn("(1 foto gagal diambil)", str(items[0]["caption"]))
+                self.assertIsNone(items[1]["caption"])
+                self.assertIsNone(items[2]["caption"])
+                self.assertTrue(sent_messages[0].deleted)
+                self.assertTrue(sent_messages[1].deleted)
+                self.assertIn("⏳ Mengunduh 3 foto dari TikTok...", sent_messages[1].text)
+                self.assertEqual(state.jobs_ok, 1)
+                self.assertEqual(state.jobs_failed, 0)
+                self.assertEqual(state.active_users, set())
+                self.assertEqual(list(TEMP_DIR.glob("tiktok_*")), [])
+
+        asyncio.run(run())
+
+    def test_send_photo_set_23_photos_chunks_in_order(self) -> None:
+        async def run() -> None:
+            state = make_state()
+            ctx = self._make_context(state)
+            msg = make_message("hi", user_id=12, chat_id=12, message_id=20)
+            TEMP_DIR.mkdir(parents=True, exist_ok=True)
+            photos = []
+            for i in range(1, 24):
+                p = TEMP_DIR / f"chunk23_{i:02d}.jpg"
+                p.write_bytes(f"p{i}".encode())
+                photos.append(PhotoFile(p))
+            try:
+                with patch("tgbot.telegram_io.ALBUM_PAUSE_SECONDS", 0.0):
+                    await tgbot.telegram_io.send_photo_set(ctx, msg, photos, "✅ 23 foto TikTok berhasil diunduh (0.01 MB)")
+            finally:
+                for p in photos:
+                    p.path.unlink(missing_ok=True)
+
+            self.assertEqual([len(g["items"]) for g in ctx.bot.media_groups], [10, 10, 3])
+            all_bytes = [it["bytes"] for g in ctx.bot.media_groups for it in g["items"]]
+            self.assertEqual(all_bytes, [f"p{i}".encode() for i in range(1, 24)])
+            captions = [it["caption"] for g in ctx.bot.media_groups for it in g["items"]]
+            self.assertTrue(str(captions[0]).startswith("✅ 23 foto"))
+            self.assertTrue(all(c is None for c in captions[1:]))
+
+        asyncio.run(run())
+
+    def test_document_only_and_bad_request_fallback(self) -> None:
+        async def run() -> None:
+            state = make_state()
+            ctx = self._make_context(state)
+            msg = make_message("hi", user_id=13, chat_id=13, message_id=30)
+            TEMP_DIR.mkdir(parents=True, exist_ok=True)
+            p1 = TEMP_DIR / "doc_01.jpg"
+            p2 = TEMP_DIR / "doc_02.bin"
+            p3 = TEMP_DIR / "doc_03.jpg"
+            p1.write_bytes(b"d1")
+            p2.write_bytes(b"d2")
+            p3.write_bytes(b"d3")
+            try:
+                # 1. Two document_only photos -> document album
+                await tgbot.telegram_io.send_photo_set(
+                    ctx, msg, [PhotoFile(p1, document_only=True), PhotoFile(p2, document_only=True)], "cap"
+                )
+                self.assertEqual(len(ctx.bot.media_groups), 1)
+                self.assertEqual([it["type"] for it in ctx.bot.media_groups[0]["items"]], ["document", "document"])
+
+                # 2. BadRequest on photo album -> same chunk resent as document album with reopened files
+                ctx2 = self._make_context(state)
+                orig_send = ctx2.bot.send_media_group
+                calls = 0
+
+                async def flaky_send(media: list[object], **kwargs: object) -> tuple[FakeSentMessage, ...]:
+                    nonlocal calls
+                    calls += 1
+                    if calls == 1:
+                        raise BadRequest("PHOTO_INVALID_DIMENSIONS")
+                    return await orig_send(media, **kwargs)
+
+                ctx2.bot.send_media_group = flaky_send  # type: ignore[method-assign]
+                await tgbot.telegram_io.send_photo_set(
+                    ctx2, msg, [PhotoFile(p1), PhotoFile(p3)], "cap2"
+                )
+                self.assertEqual(calls, 2)
+                self.assertEqual(len(ctx2.bot.media_groups), 1)
+                items = ctx2.bot.media_groups[0]["items"]
+                self.assertEqual([it["type"] for it in items], ["document", "document"])
+                self.assertEqual([it["bytes"] for it in items], [b"d1", b"d3"])
+            finally:
+                for p in (p1, p2, p3):
+                    p.unlink(missing_ok=True)
+
+        asyncio.run(run())
+
+    def test_ph_error_keeps_preview_and_auth_checks(self) -> None:
+        async def run() -> None:
+            state = make_state()
+            ctx = self._make_context(state)
+            msg = make_message("https://www.tiktok.com/@u/photo/12345", user_id=14, chat_id=14, message_id=40)
+            probe = self._make_photo_probe(count=3)
+            sent_messages: list[FakeSentMessage] = []
+
+            async def fake_reply_photo(self_msg: Message, **kwargs: object) -> FakeSentMessage:
+                m = FakeSentMessage(**kwargs)
+                sent_messages.append(m)
+                return m
+
+            async def fake_reply_text(self_msg: Message, text: str = "", **kwargs: object) -> FakeSentMessage:
+                m = FakeSentMessage(text=text, **kwargs)
+                sent_messages.append(m)
+                return m
+
+            with (
+                patch.object(Message, "reply_photo", fake_reply_photo),
+                patch.object(Message, "reply_text", fake_reply_text),
+                patch(
+                    "tgbot.workers.download_tiktok_photos_job",
+                    return_value=DownloadResult(None, ErrorCode.NOT_FOUND, "missing"),
+                ),
+            ):
+                pending = tgbot.state.PendingChoice(14, msg, "https://www.tiktok.com/@u/photo/12345", "tiktok", "TikTok", probe, time.monotonic())
+                await tgbot.preview.send_preview(pending, state)
+                token = next(iter(state.pending))
+
+                # Wrong user rejected
+                q_other = FakeQuery(f"ph:{token}")
+                await tgbot.handlers.handle_choice(
+                    SimpleNamespace(callback_query=q_other, effective_user=User(999, "other", False)), ctx
+                )
+                self.assertEqual(q_other.answers[-1], (tgbot.texts.NOT_YOURS_TEXT, True))
+                self.assertIn(token, state.pending)
+
+                # Owner triggers NOT_FOUND -> preview kept, error shown, jobs_failed +1
+                q_ok = FakeQuery(f"ph:{token}")
+                await tgbot.handlers.handle_choice(
+                    SimpleNamespace(callback_query=q_ok, effective_user=User(14, "u14", False)), ctx
+                )
+                self.assertFalse(sent_messages[0].deleted)
+                self.assertEqual(sent_messages[1].text, tgbot.texts.ERROR_MESSAGES[ErrorCode.NOT_FOUND])
+                self.assertEqual(state.jobs_failed, 1)
+                self.assertEqual(list(TEMP_DIR.glob("tiktok_*")), [])
+
+                # Expired token rejected
+                q_exp = FakeQuery("ph:expiredtoken")
+                await tgbot.handlers.handle_choice(
+                    SimpleNamespace(callback_query=q_exp, effective_user=User(14, "u14", False)), ctx
+                )
+                self.assertEqual(q_exp.answers[-1], (tgbot.texts.EXPIRED_TEXT, True))
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":
