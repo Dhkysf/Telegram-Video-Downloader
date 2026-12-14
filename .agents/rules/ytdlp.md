@@ -54,4 +54,13 @@ description: "yt-dlp options, format/size limits, remuxing, error mapping, and T
   - Endpoints, form fields, and regexes are module constants.
   - An empty 200 body from ssstik is a soft rate limit, reported as
     RATE_LIMITED.
+- **TikTok photo slideshows** (`tiktok_photos.py`): yt-dlp treats `/photo/<id>`
+  as `Unsupported URL` and exposes only the background audio on `/video/<id>`.
+  - `normalize_tiktok_url()` resolves short links (`vm.`, `vt.`, `/t/`) and
+    rewrites `/photo/<id>` to `/video/<id>` (used for all TikTok yt-dlp calls
+    so audio-only downloads also work).
+  - `fetch_tiktok_photo_post()` uses yt-dlp's private
+    `TikTokIE._extract_web_data_and_status()` inside an isolated helper to
+    bypass TikTok's web challenge, falling back to `requests.Session` +
+    `__UNIVERSAL_DATA_FOR_REHYDRATION__` if the private API changes.
 
