@@ -10,11 +10,11 @@ API). Before reporting done, run the checks that apply, and say plainly which
 ones you ran and which you could not run (e.g. nothing here talks to the real
 Telegram API without a token).
 
-1. **Compile and lint:** `python -m compileall -q bot.py tgbot tgbot_tray downloaders tests`
-   and `python -m py_compile tray_app.pyw` (works on Windows shells too). If available, also
-   `python -m pyflakes bot.py tray_app.pyw tgbot/ tgbot_tray/ downloaders/ tests/`.
-   Run `python tests/smoke_test.py`, `python tests/test_tray_controller.py`, and
-   `python tray_app.pyw --selftest` before every commit.
+1. **Compile and lint:** `.venv\Scripts\python.exe -m compileall -q bot.py tgbot tgbot_tray downloaders tests`
+   and `.venv\Scripts\python.exe -m py_compile tray_app.pyw` (works on Windows shells too). If available, also
+   `.venv\Scripts\python.exe -m pyflakes bot.py tray_app.pyw tgbot/ tgbot_tray/ downloaders/ tests/`.
+   Run `.venv\Scripts\python.exe tests/smoke_test.py`, `.venv\Scripts\python.exe tests/test_tray_controller.py`, and
+   `.venv\Scripts\python.exe tray_app.pyw --selftest` before every commit.
 2. **Pure logic.** Test `extract_first_url` and `detect_platform` with real PTB
    `Message`/`MessageEntity` objects (`parse_entities` needs them).
 
@@ -69,6 +69,8 @@ Telegram API without a token).
        ~10 s.
      - `https://googleads.github.io/googleads-ima-html5/vsi/`: only the ad
        loads, so it must be flagged `likely_ad`.
+   - Optional manual TikTok photo slideshow check:
+     `.venv\Scripts\python.exe tests/live_tiktok_photos.py --live <url>`.
    - Datacenter IPs often fail on YouTube, Instagram, Vimeo, and Bilibili.
      That is the environment, not a bug.
 5. **Guard tests (mandatory after touching network code):**
@@ -80,7 +82,7 @@ Telegram API without a token).
      `[::1]`, and `127.0.0.1.nip.io` must be refused by the proxy
      (`GuardProxy.blocked` increases).
 6. **Token leak test:** run
-   `TELEGRAM_BOT_TOKEN=123456:FAKEtoken... python bot.py` and grep the output
+   `TELEGRAM_BOT_TOKEN=123456:FAKEtoken... .venv\Scripts\python.exe bot.py` and grep the output
    for the fake token. The count must be 0, the exit code must be 1, and
    `bot.ready` must not exist.
 

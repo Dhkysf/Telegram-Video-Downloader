@@ -6,6 +6,13 @@ description: "Project layout, setup, run commands, and environment configuration
 ## Layout
 
 ```
+CHANGELOG.md            User-facing release history.
+docs/                   Project progress and architecture decisions.
+  PROGRESS.md           Current version, next steps, backlog, recent work.
+  DECISIONS.md          Architecture and design decisions (why).
+.agents/
+  rules/                Scoped agent rules (core, telegram, ytdlp, browser, tray, verification).
+  skills/               Step-by-step procedures (add-platform, fix-site-breakage, ...).
 bot.py                  Entry point: main() and build_application() only.
 tray_app.pyw            Windows system-tray controller UI (pystray + tkinter + Pillow).
 tgbot_tray/             Tray controller backend (controller.py: supervisor, log rotation, IPC).
@@ -24,6 +31,7 @@ tgbot/                  Telegram bot package (one-way imports: texts/links/setti
 tests/
   smoke_test.py         Offline smoke tests (stdlib + PTB only, no token/network).
   test_tray_controller.py  Offline tray controller and graceful stop tests.
+  live_tiktok_photos.py Optional manual live test for TikTok photo slideshows (`--live <url>`).
 downloaders/            Everything that touches the network for media. Never imports telegram.
   __init__.py           Re-exports the public API (keep __all__ in sync).
   common.py             Shared constants, ErrorCode, DownloadResult, MediaCandidate,
@@ -32,7 +40,8 @@ downloaders/            Everything that touches the network for media. Never imp
   ytdlp.py              yt-dlp engine: probe_ytdlp(), download_with_ytdlp(),
                         get_youtube/twitter/instagram/tiktok/generic,
                         download_browser_stream(), describe_site().
-  tiktok.py             ssstik.io scraper (fallback for TikTok only).
+  tiktok.py             ssstik.io scraper (fallback for TikTok videos only).
+  tiktok_photos.py      TikTok photo slideshow extraction and download.
   probe.py              should_try_browser() + probe_with_browser() (orchestration).
   browser.py            Playwright capture: launch, request guard, play-clicking,
                         stream capture, screenshot, cookies.
@@ -48,6 +57,19 @@ create_shortcuts.ps1    Creates project-folder, Desktop, and Startup shortcuts f
 Not in git, but present at runtime: `config.py` (token), `instagram_cookies.txt`,
 `temp_downloads/`, `bot.log`, `bot.ready`, `.venv/`.
 
+## Runtime & Photo Slideshows
+
+- **Windows tray runtime:** `tray_app.pyw` runs under `.venv\Scripts\pythonw.exe`
+  (autostarted via Startup shortcut from `create_shortcuts.ps1`; `.venv\Scripts\python.exe bot.py`
+  is the manual console fallback). The tray controller rotates `bot.console.log` ->
+  `bot.console.prev.log`, logs `yt-dlp` updates to `bot.update.log`, and writes its own
+  rotating log to `tray.log` (`bot.py` writes rotating application logs to `bot.log`).
+- **TikTok photo slideshows:** `downloaders/tiktok_photos.py` extracts slide image URLs
+  (rewriting `/photo/<id>` and resolving short links), `tgbot/preview.py` previews the
+  cover with `🖼️ Unduh N foto` (`ph:<token>`) and optional `🎵 Audio saja`, and
+  `tgbot/telegram_io.py` (`send_photo_set`) sends slides in order as albums of up to 10
+  (falling back to documents if oversized or rejected).
+
 ## Setup and run
 
 FFmpeg is a **system binary**, not a pip package. On Windows install it with
@@ -56,15 +78,15 @@ FFmpeg is a **system binary**, not a pip package. On Windows install it with
 
 Windows (the owner's machine; call the venv's Python directly, no activation):
 ```
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python bot.py
+.venv\Scripts\python.exe -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe bot.py
 ```
 Linux/macOS: the same commands with `.venv/bin/python`.
 
 On Windows, Playwright needs no browser download because it uses Edge. If
 neither Edge nor Chrome is installed, run
-`python -m playwright install chromium` once. On Linux add `--with-deps`.
+`.venv\Scripts\python.exe -m playwright install chromium` once. On Linux add `--with-deps`.
 The bundled Chromium lacks H.264/AAC, so prefer a real Chrome/Edge.
 
 The token comes from env `TELEGRAM_BOT_TOKEN`, or from `config.py` next to `bot.py`:

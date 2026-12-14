@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "downloaders/ytdlp.py, downloaders/tiktok.py"
+globs: "downloaders/ytdlp.py, downloaders/tiktok.py, downloaders/tiktok_photos.py"
 description: "yt-dlp options, format/size limits, remuxing, error mapping, and TikTok fallback"
 ---
 

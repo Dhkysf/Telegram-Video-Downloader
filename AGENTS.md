@@ -1,4 +1,4 @@
-# AGENTS.md — Telegram Video Downloader Bot (v3)
+# AGENTS.md — Telegram Video Downloader Bot
 
 Guidance for AI coding agents working in this repository. Read it fully before
 changing code. The rules under "Invariants" are not optional: they protect the
@@ -6,7 +6,7 @@ user's home network, the bot token, and Telegram's upload limits.
 
 ## Git & Commit
 
-- Once a task is complete and the code has been tested (including `python tests/smoke_test.py`), make a commit.
+- Once a task is complete and the code has been tested (including `.venv\Scripts\python.exe tests/smoke_test.py`), make a commit.
 - Before committing, run `git status` and `git diff` to see what has changed. Review uncommitted changes using the `ponytail-review` skill. Fix all identified bugs and risks, then double-check. Other findings (Speed, Lean) should simply be reported; do not address them without my permission.
 - Use `git add <filename>` only for files related to that task. Avoid `git add .`.
 - NEVER commit `config.py`, `.env`, cookie files, `bot.log`, `tray.log*`, `tray_settings.json`, `tray.lock`, `tray.ipc`, `stop.request`, `.venv/`, or `temp_downloads/`.
@@ -21,6 +21,11 @@ user's home network, the bot token, and Telegram's upload limits.
 - If `git add`/`git commit` fails in the sandbox (Permission denied on `.git/index.lock`), repeat the same command outside the sandbox. Please do not submit the commit command to me.
 - At the end of your response, include a summary of the review results: what was fixed and what was intentionally left as is.
 
+
+## Project docs
+
+- Read `docs/PROGRESS.md` at the start of a task.
+- In the same commit as the task, update `docs/PROGRESS.md`, `docs/DECISIONS.md` (when a decision changes), and `CHANGELOG.md` `[Unreleased]` (for user-visible changes).
 
 ## What this project is
 
@@ -48,19 +53,11 @@ Platforms and runtime:
   scraper fallback), Instagram (optional cookie file), X/Twitter, YouTube.
   Any other public http(s) link is `generic`.
 - Audio-only results (e.g. SoundCloud) are sent with `send_audio`.
-- The bot runs on the owner's **Windows home PC**, managed for daily use by
-  `tray_app.pyw` (`.venv\Scripts\pythonw.exe`, autostarted via Startup
-  shortcut from `create_shortcuts.ps1`; `.venv\Scripts\python.exe bot.py` is
-  the manual console fallback). The tray controller rotates `bot.console.log`
-  -> `bot.console.prev.log`, logs `yt-dlp` updates to `bot.update.log`, and
-  writes its own rotating log to `tray.log` (`bot.py` writes rotating
-  application logs to `bot.log`).
-- The browser uses the built-in **Microsoft Edge** (`channel="msedge"`),
-  headless, with no visible window.
+- The bot runs on the owner's **Windows home PC** via `tray_app.pyw` (details in
+  `core.md` and `tray.md`), using headless **Microsoft Edge** (`channel="msedge"`).
 - Single process. No database. In-memory state only, plus temp files.
-- User-facing text could be **Bahasa Indonesia**. Code, comments, logs: English.
-- Always run Python via `.venv\Scripts\python.exe`; do not just use `python` (that command fails in the Antigravity sandbox). For pip: `.venv\Scripts\python.exe -m pip ...`
-- The warning “Failed to find real location of ...pythoncore...python.exe” when running `.venv\Scripts\python.exe` in the sandbox is normal and harmless. Ignore it; do not try to fix it.
+- User-facing text is **Bahasa Indonesia**. Code, comments, logs: English.
+- Always run Python via `.venv\Scripts\python.exe`; do not just use `python` (fails in the Antigravity sandbox). For pip: `.venv\Scripts\python.exe -m pip ...`. Ignore the harmless `Failed to find real location of ...pythoncore...python.exe` warning.
 
 ## Architecture invariants (do not break)
 
@@ -163,11 +160,16 @@ Platforms and runtime:
 - Read a file directly only if you need its full contents to edit it.
 
 
-## Scoped Rules Index
+## Rules & Skills
 
-- `.agents/rules/core.md` (`always_on`): Project layout, setup/run commands, and environment configuration.
-- `.agents/rules/telegram.md` (`glob: bot.py, tgbot/*.py`): Probe/confirmation flow and Telegram API rules.
-- `.agents/rules/ytdlp.md` (`glob: downloaders/ytdlp.py, downloaders/tiktok.py`): yt-dlp options, size/format limits, remuxing, error mapping, and TikTok fallback.
-- `.agents/rules/browser.md` (`glob: downloaders/browser.py, downloaders/streaminfo.py, downloaders/guardproxy.py, downloaders/probe.py`): Playwright capture, play/stop logic, stream parsing, and ad heuristics.
-- `.agents/rules/verification.md` (`model_decision`): How to test and verify changes before committing.
-- `.agents/rules/common-tasks.md` (`model_decision`): Recipes for adding a platform, fixing yt-dlp breakage, tuning ads/browser timing, adding config options, and editing startup scripts.
+- `.agents/rules/core.md` (`always_on`): Layout, setup/run, and environment config.
+- `.agents/rules/telegram.md` (`glob`): Probe/confirmation flow and Telegram API rules.
+- `.agents/rules/ytdlp.md` (`glob`): yt-dlp options, limits, remuxing, errors, TikTok.
+- `.agents/rules/browser.md` (`glob`): Playwright capture, play/stop, stream/ad rules.
+- `.agents/rules/tray.md` (`glob`): Windows tray UI, supervisor, IPC, and tests.
+- `.agents/rules/verification.md` (`model_decision`): How to test and verify changes.
+- `.agents/skills/add-platform/SKILL.md`: Add a dedicated media platform.
+- `.agents/skills/fix-site-breakage/SKILL.md`: Fix yt-dlp site breakage.
+- `.agents/skills/add-config-option/SKILL.md`: Add an environment config option.
+- `.agents/skills/tune-browser-and-ads/SKILL.md`: Tune browser timing and ad heuristics.
+- `.agents/skills/release/SKILL.md`: Prepare a SemVer release commit and GitHub Release.
