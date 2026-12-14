@@ -44,19 +44,23 @@ description: "Probe/confirmation flow and Telegram API rules for bot.py and tgbo
     ✅ / 🔍 browser (generic only) / ❌. `audio_only` candidates use
     `CONFIRM_AUDIO_QUESTION` and audio wording on the confirm button, chosen
     note, and status text without changing `make_runner(..., audio=...)`.
+  - Photo slideshow candidates (`is_photo_set`) show cover photo,
+    "🖼️ Slideshow {site} — {n} foto", title, and `CONFIRM_PHOTOS_QUESTION`,
+    with `🖼️ Unduh {n} foto` (`ph:TOKEN`), optional `🎵 Audio saja`
+    (`au:TOKEN:0` when `audio_available`), and `❌ Batal` (`cx:TOKEN`).
   - Browser results show a page screenshot plus up to 5 numbered candidates
     (⚠️ = likely ad), with buttons "Video N (m:ss)" / ❌.
   - Captions are capped at 1024 chars. If the text is longer, or Telegram
     rejects the thumbnail (`BadRequest`), fall back to a text message.
   - Escape every dynamic value with `html.escape`, and use `parse_mode=HTML`.
 - **Buttons:**
-  - `callback_data` is `dl:<token>:<index>`, `au:<token>:<index>`, `br:<token>`, or `cx:<token>`.
+  - `callback_data` is `dl:<token>:<index>`, `au:<token>:<index>`, `ph:<token>`, `br:<token>`, or `cx:<token>`.
     It must stay under 64 bytes.
   - `PendingChoice` entries live in `state.pending`. They are one-shot and
     owner-only (compare `update.effective_user.id`), expire after
     `PENDING_TTL_SECONDS`, and are purged whenever a new preview is stored.
   - `handle_choice` re-applies the active-job check-and-set.
-  - `finish_preview` removes the keyboard and appends a note. On `dl`/`au`,
+  - `finish_preview` removes the keyboard and appends a note. On `dl`/`au`/`ph`,
     `process_download(..., delete_after_success=pending.preview)` deletes the
     preview after a successful upload (kept on any failure). On `cx`,
     `safe_delete(pending.preview)` deletes it right away, falling back to
@@ -92,6 +96,11 @@ description: "Probe/confirmation flow and Telegram API rules for bot.py and tgbo
   `reply_parameters=ReplyParameters(..., allow_sending_without_reply=True)`.
   Link previews are disabled with `LinkPreviewOptions(is_disabled=True)`, not
   `disable_web_page_preview`.
+  - `send_photo_set()` sends slideshow images in slide order in chunks of up
+    to 10 (`send_media_group` for 2–10 items, `send_photo`/`send_document` for
+    1 item), never mixing photos and `document_only` items in one album,
+    pausing ~1 s between albums, and resending a chunk as documents if
+    Telegram rejects it with `BadRequest`.
 - **BadRequest on edit/delete** of status or preview messages is ignored with
   a DEBUG log. `Forbidden` (user blocked the bot) is logged at INFO and the
   flow stops. `safe_delete` also swallows `TelegramError` (WARNING) and returns

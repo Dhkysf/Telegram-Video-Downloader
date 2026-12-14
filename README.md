@@ -149,6 +149,7 @@ Expected result: The bot starts polling Telegram and writes logs to `bot.log` (a
 2. The bot probes the link (without downloading) and replies with a preview (title, duration, quality, estimated size, and thumbnail or page screenshot).
 3. Choose an inline button:
    - **Ya, unduh** (or **Stream N**): Download and send the video (the preview message is deleted once the video is sent).
+   - **🖼️ Unduh N foto** (TikTok photo slideshows): Download the slides and send them in slide order as Telegram albums of up to 10 photos (the preview message is deleted once sent). Note: Telegram recompresses photos; oversized or non-standard images arrive as files (documents).
    - **🎵 Audio saja**: Download audio-only (M4A, or MP3 if already MP3; the preview message is deleted once the audio is sent).
    - **🌐 Cari pakai browser**: Re-probe the page using headless Microsoft Edge (replaces the old preview once the new one is sent).
    - **❌ Batal**: Cancel the request and delete the preview message.
